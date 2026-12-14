@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Kategori;
 use App\Models\Produk;
 use App\Models\Penjualan;
+use App\Support\DashboardCache;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -129,8 +130,11 @@ class OwnerPortalController extends Controller
         // 🌟 FITUR AUTO-HEALING: Otomatis ubah semua stok minus menjadi 0 di database
         Produk::where('stok_tersedia', '<', 0)->update(['stok_tersedia' => 0]);
 
-        $kategoris = Kategori::orderBy('nama_kategori')->get();
-        $semuaProduk = Produk::orderBy('nama_produk')->get();
+        // Angka ringkasan dan daftar pilihan diambil dari cache selama TTL.
+        $ringkasan = DashboardCache::ringkasan();
+
+        $kategoris = DashboardCache::kategori();
+        $semuaProduk = DashboardCache::semuaProduk();
 
         $produks = Produk::with('kategori')
             ->when($request->cari, function ($q) use ($request) {
@@ -144,15 +148,6 @@ class OwnerPortalController extends Controller
             ->paginate(5, ['*'], 'page_stok')
             ->withQueryString();
 
-        $uangMasukHariIni = Penjualan::whereDate('tanggal_terjual', today())->sum('total_harga');
-        $porsiTerjualHariIni = Penjualan::whereDate('tanggal_terjual', today())->sum('jumlah_terjual');
-        $uangMasukBulanIni = Penjualan::whereMonth('tanggal_terjual', now()->month)
-            ->whereYear('tanggal_terjual', now()->year)
-            ->sum('total_harga');
-
-        $jumlahTersedia = Produk::whereColumn('stok_tersedia', '>', 'batas_minimum_stok')->count();
-        $jumlahPerluRestock = Produk::whereColumn('stok_tersedia', '<=', 'batas_minimum_stok')->count();
-
         // Riwayat Penjualan
         $riwayatPenjualan = Penjualan::with('produk.kategori')
             ->when($request->filter_tanggal === 'hari_ini', fn($q) => $q->whereDate('tanggal_terjual', today()))
@@ -163,10 +158,9 @@ class OwnerPortalController extends Controller
             ->paginate(5, ['*'], 'page_riwayat')
             ->withQueryString();
 
-        return view('beranda', compact(
-            'kategoris', 'semuaProduk', 'produks',
-            'uangMasukHariIni', 'porsiTerjualHariIni', 'uangMasukBulanIni',
-            'jumlahTersedia', 'jumlahPerluRestock', 'riwayatPenjualan'
+        return view('beranda', array_merge(
+            compact('kategoris', 'semuaProduk', 'produks', 'riwayatPenjualan'),
+            $ringkasan
         ));
     }
 
@@ -185,6 +179,8 @@ class OwnerPortalController extends Controller
         $data['kode_menu'] = 'MNU-' . str_pad($urutTerakhir, 3, '0', STR_PAD_LEFT);
 
         Produk::create($data);
+        DashboardCache::lupakan();
+
         return back()->with([
             'sukses' => "Menu baru '{$request->nama_produk}' berhasil ditambahkan!",
             'active_tab' => 'tab-kasir'
@@ -201,6 +197,8 @@ class OwnerPortalController extends Controller
         ]);
 
         $produk->update($data);
+        DashboardCache::lupakan();
+
         return back()->with([
             'sukses' => "Menu '{$produk->nama_produk}' berhasil diperbarui!",
             'active_tab' => 'tab-stok'
@@ -211,6 +209,8 @@ class OwnerPortalController extends Controller
     {
         $nama = $produk->nama_produk;
         $produk->delete();
+        DashboardCache::lupakan();
+
         return back()->with([
             'sukses' => "Menu '{$nama}' berhasil dihapus dari daftar!",
             'active_tab' => 'tab-stok'
@@ -224,6 +224,8 @@ class OwnerPortalController extends Controller
         ]);
 
         $produk->increment('stok_tersedia', $request->tambahan_stok);
+        DashboardCache::lupakan();
+
         return back()->with([
             'sukses' => "Stok {$produk->nama_produk} berhasil ditambah (+{$request->tambahan_stok})!",
             'active_tab' => 'tab-stok'
@@ -239,6 +241,7 @@ class OwnerPortalController extends Controller
 
         $data['deskripsi'] = 'Kategori makanan/minuman tambahan';
         Kategori::create($data);
+        DashboardCache::lupakan();
 
         return back()->with([
             'sukses' => "Kategori jenis makanan '{$request->nama_kategori}' berhasil dibuat!",
@@ -260,6 +263,8 @@ class OwnerPortalController extends Controller
         }
 
         $kategori->delete();
+        DashboardCache::lupakan();
+
         return back()->with([
             'sukses' => 'Kategori berhasil dihapus!',
             'active_tab' => 'tab-kasir'
@@ -327,6 +332,8 @@ class OwnerPortalController extends Controller
             $ringkasanTeks[] = "{$totalQty}x {$produk->nama_produk}";
             $urutan++;
         }
+
+        DashboardCache::lupakan();
 
         return back()->with([
             'sukses' => 'Penjualan (' . implode(', ', $ringkasanTeks) . ') berhasil dicatat!',
