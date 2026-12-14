@@ -9,6 +9,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password as AturanPassword;
 
 class OwnerPortalController extends Controller
 {
@@ -29,10 +32,25 @@ class OwnerPortalController extends Controller
             'password' => ['required'],
         ]);
 
+        // Batasi percobaan masuk agar kata sandi tidak bisa ditebak berulang kali.
+        $kunciPercobaan = Str::lower($credentials['email']) . '|' . $request->ip();
+
+        if (RateLimiter::tooManyAttempts($kunciPercobaan, 5)) {
+            $tunggu = RateLimiter::availableIn($kunciPercobaan);
+
+            return back()->withErrors([
+                'email' => "Terlalu banyak percobaan masuk. Silakan coba lagi dalam {$tunggu} detik.",
+            ]);
+        }
+
         if (Auth::attempt($credentials)) {
+            RateLimiter::clear($kunciPercobaan);
             $request->session()->regenerate();
+
             return redirect()->intended('/beranda');
         }
+
+        RateLimiter::hit($kunciPercobaan, 60);
 
         return back()->withErrors([
             'email' => 'Email atau kata sandi kurang tepat, Pak/Bu.',
@@ -76,7 +94,7 @@ class OwnerPortalController extends Controller
         $request->validate([
             'token' => 'required',
             'email' => 'required|email',
-            'password' => 'required|min:6|confirmed',
+            'password' => ['required', 'confirmed', AturanPassword::default()],
         ]);
 
         $status = Password::broker()->reset(
