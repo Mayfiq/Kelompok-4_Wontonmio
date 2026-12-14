@@ -219,9 +219,11 @@ class OwnerPortalController extends Controller
     {
         $kategori = Kategori::findOrFail($id);
         
-        if (Produk::where('kategori_id', $id)->exists()) {
+        // Menu yang sudah diarsipkan tetap menyimpan kategori_id, jadi
+        // pengecekan harus ikut menghitung produk yang soft delete.
+        if (Produk::withTrashed()->where('kategori_id', $id)->exists()) {
             return back()->with([
-                'error' => 'Kategori gagal dihapus karena masih dipakai pada suatu menu.',
+                'error' => 'Kategori gagal dihapus karena masih dipakai pada suatu menu, termasuk menu yang sudah diarsipkan.',
                 'active_tab' => 'tab-kasir'
             ]);
         }
@@ -272,7 +274,7 @@ class OwnerPortalController extends Controller
         }
 
         // Simpan seluruh item penjualan & kurangi stok
-        $kodeNotaDasar = 'NOTA-' . now()->format('ymdHis');
+        $kodeNotaDasar = $this->buatKodeNota();
         $urutan = 1;
         $jumlahJenis = count($rekapItems);
         $ringkasanTeks = [];
@@ -299,6 +301,23 @@ class OwnerPortalController extends Controller
             'sukses' => 'Penjualan (' . implode(', ', $ringkasanTeks) . ') berhasil dicatat!',
             'active_tab' => 'tab-kasir'
         ]);
+    }
+
+    /**
+     * Nomor nota mengikuti waktu transaksi. Karena kolom no_nota kini unik,
+     * transaksi pada detik yang sama mendapat akhiran nomor urut.
+     */
+    private function buatKodeNota(): string
+    {
+        $dasar = 'NOTA-' . now()->format('ymdHis');
+        $kode = $dasar;
+        $urutan = 1;
+
+        while (Penjualan::where('no_nota', 'like', $kode . '%')->exists()) {
+            $kode = $dasar . '-' . $urutan++;
+        }
+
+        return $kode;
     }
 
     // CETAK LAPORAN PDF
