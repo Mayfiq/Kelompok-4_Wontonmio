@@ -45,6 +45,19 @@ class OwnerPortalController extends Controller
 
         if (Auth::attempt($credentials)) {
             RateLimiter::clear($kunciPercobaan);
+
+            $pengguna = Auth::user();
+
+            // Pemilik yang mengaktifkan dua faktor belum mendapat sesi penuh
+            // sebelum memasukkan kode dari aplikasi autentikator.
+            if ($pengguna->duaFaktorAktif()) {
+                Auth::logout();
+                $request->session()->put('dua_faktor.id_pengguna', $pengguna->id);
+                $request->session()->regenerate();
+
+                return redirect()->route('dua-faktor.tantangan');
+            }
+
             $request->session()->regenerate();
 
             return redirect()->intended('/beranda');
