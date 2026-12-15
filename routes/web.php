@@ -22,7 +22,7 @@ Route::post('/reset-password', [OwnerPortalController::class, 'prosesResetPasswo
 Route::get('/dua-faktor', [TwoFactorController::class, 'formTantangan'])->name('dua-faktor.tantangan');
 Route::post('/dua-faktor', [TwoFactorController::class, 'verifikasiTantangan'])->name('dua-faktor.verifikasi');
 
-// Rute yang Membutuhkan Login (Middleware Auth)
+// Rute yang Membutuhkan Login (Middleware Auth) Sudah
 Route::middleware('auth')->group(function () {
     Route::get('/beranda', [OwnerPortalController::class, 'beranda'])->name('beranda');
 
