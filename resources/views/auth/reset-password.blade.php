@@ -45,7 +45,7 @@
 
             <div>
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Kata Sandi Baru</label>
-                <input type="password" name="password" required placeholder="Minimal 6 karakter"
+                <input type="password" name="password" required placeholder="Minimal 8 karakter, ada huruf besar & angka"
                        class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none text-sm bg-stone-50/50">
             </div>
 

@@ -68,6 +68,10 @@
                     </button>
                 </div>
 
+                <a href="{{ route('keamanan') }}" class="border border-amber-200 text-amber-700 hover:bg-amber-50 px-3.5 py-2 rounded-xl text-xs font-semibold transition">
+                    Keamanan
+                </a>
+
                 <form action="{{ route('logout') }}" method="POST" class="inline" onsubmit="return confirm('⚠️ Apakah Anda yakin ingin keluar dari sistem Warung Wontonmio?')">
                     @csrf
                     <button type="submit" class="border border-rose-200 text-rose-600 hover:bg-rose-50 px-3.5 py-2 rounded-xl text-xs font-semibold transition">

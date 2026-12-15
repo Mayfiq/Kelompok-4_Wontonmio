@@ -5,10 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\Kategori;
 use App\Models\Produk;
 use App\Models\Penjualan;
+use App\Support\DashboardCache;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password as AturanPassword;
 
 class OwnerPortalController extends Controller
 {
@@ -29,10 +33,38 @@ class OwnerPortalController extends Controller
             'password' => ['required'],
         ]);
 
+        // Batasi percobaan masuk agar kata sandi tidak bisa ditebak berulang kali.
+        $kunciPercobaan = Str::lower($credentials['email']) . '|' . $request->ip();
+
+        if (RateLimiter::tooManyAttempts($kunciPercobaan, 5)) {
+            $tunggu = RateLimiter::availableIn($kunciPercobaan);
+
+            return back()->withErrors([
+                'email' => "Terlalu banyak percobaan masuk. Silakan coba lagi dalam {$tunggu} detik.",
+            ]);
+        }
+
         if (Auth::attempt($credentials)) {
+            RateLimiter::clear($kunciPercobaan);
+
+            $pengguna = Auth::user();
+
+            // Pemilik yang mengaktifkan dua faktor belum mendapat sesi penuh
+            // sebelum memasukkan kode dari aplikasi autentikator.
+            if ($pengguna->duaFaktorAktif()) {
+                Auth::logout();
+                $request->session()->put('dua_faktor.id_pengguna', $pengguna->id);
+                $request->session()->regenerate();
+
+                return redirect()->route('dua-faktor.tantangan');
+            }
+
             $request->session()->regenerate();
+
             return redirect()->intended('/beranda');
         }
+
+        RateLimiter::hit($kunciPercobaan, 60);
 
         return back()->withErrors([
             'email' => 'Email atau kata sandi kurang tepat, Pak/Bu.',
@@ -76,7 +108,7 @@ class OwnerPortalController extends Controller
         $request->validate([
             'token' => 'required',
             'email' => 'required|email',
-            'password' => 'required|min:6|confirmed',
+            'password' => ['required', 'confirmed', AturanPassword::default()],
         ]);
 
         $status = Password::broker()->reset(
@@ -98,8 +130,11 @@ class OwnerPortalController extends Controller
         // 🌟 FITUR AUTO-HEALING: Otomatis ubah semua stok minus menjadi 0 di database
         Produk::where('stok_tersedia', '<', 0)->update(['stok_tersedia' => 0]);
 
-        $kategoris = Kategori::orderBy('nama_kategori')->get();
-        $semuaProduk = Produk::orderBy('nama_produk')->get();
+        // Angka ringkasan dan daftar pilihan diambil dari cache selama TTL.
+        $ringkasan = DashboardCache::ringkasan();
+
+        $kategoris = DashboardCache::kategori();
+        $semuaProduk = DashboardCache::semuaProduk();
 
         $produks = Produk::with('kategori')
             ->when($request->cari, function ($q) use ($request) {
@@ -113,15 +148,6 @@ class OwnerPortalController extends Controller
             ->paginate(5, ['*'], 'page_stok')
             ->withQueryString();
 
-        $uangMasukHariIni = Penjualan::whereDate('tanggal_terjual', today())->sum('total_harga');
-        $porsiTerjualHariIni = Penjualan::whereDate('tanggal_terjual', today())->sum('jumlah_terjual');
-        $uangMasukBulanIni = Penjualan::whereMonth('tanggal_terjual', now()->month)
-            ->whereYear('tanggal_terjual', now()->year)
-            ->sum('total_harga');
-
-        $jumlahTersedia = Produk::whereColumn('stok_tersedia', '>', 'batas_minimum_stok')->count();
-        $jumlahPerluRestock = Produk::whereColumn('stok_tersedia', '<=', 'batas_minimum_stok')->count();
-
         // Riwayat Penjualan
         $riwayatPenjualan = Penjualan::with('produk.kategori')
             ->when($request->filter_tanggal === 'hari_ini', fn($q) => $q->whereDate('tanggal_terjual', today()))
@@ -132,10 +158,9 @@ class OwnerPortalController extends Controller
             ->paginate(5, ['*'], 'page_riwayat')
             ->withQueryString();
 
-        return view('beranda', compact(
-            'kategoris', 'semuaProduk', 'produks',
-            'uangMasukHariIni', 'porsiTerjualHariIni', 'uangMasukBulanIni',
-            'jumlahTersedia', 'jumlahPerluRestock', 'riwayatPenjualan'
+        return view('beranda', array_merge(
+            compact('kategoris', 'semuaProduk', 'produks', 'riwayatPenjualan'),
+            $ringkasan
         ));
     }
 
@@ -154,6 +179,8 @@ class OwnerPortalController extends Controller
         $data['kode_menu'] = 'MNU-' . str_pad($urutTerakhir, 3, '0', STR_PAD_LEFT);
 
         Produk::create($data);
+        DashboardCache::lupakan();
+
         return back()->with([
             'sukses' => "Menu baru '{$request->nama_produk}' berhasil ditambahkan!",
             'active_tab' => 'tab-kasir'
@@ -170,6 +197,8 @@ class OwnerPortalController extends Controller
         ]);
 
         $produk->update($data);
+        DashboardCache::lupakan();
+
         return back()->with([
             'sukses' => "Menu '{$produk->nama_produk}' berhasil diperbarui!",
             'active_tab' => 'tab-stok'
@@ -180,6 +209,8 @@ class OwnerPortalController extends Controller
     {
         $nama = $produk->nama_produk;
         $produk->delete();
+        DashboardCache::lupakan();
+
         return back()->with([
             'sukses' => "Menu '{$nama}' berhasil dihapus dari daftar!",
             'active_tab' => 'tab-stok'
@@ -193,6 +224,8 @@ class OwnerPortalController extends Controller
         ]);
 
         $produk->increment('stok_tersedia', $request->tambahan_stok);
+        DashboardCache::lupakan();
+
         return back()->with([
             'sukses' => "Stok {$produk->nama_produk} berhasil ditambah (+{$request->tambahan_stok})!",
             'active_tab' => 'tab-stok'
@@ -208,6 +241,7 @@ class OwnerPortalController extends Controller
 
         $data['deskripsi'] = 'Kategori makanan/minuman tambahan';
         Kategori::create($data);
+        DashboardCache::lupakan();
 
         return back()->with([
             'sukses' => "Kategori jenis makanan '{$request->nama_kategori}' berhasil dibuat!",
@@ -219,14 +253,18 @@ class OwnerPortalController extends Controller
     {
         $kategori = Kategori::findOrFail($id);
         
-        if (Produk::where('kategori_id', $id)->exists()) {
+        // Menu yang sudah diarsipkan tetap menyimpan kategori_id, jadi
+        // pengecekan harus ikut menghitung produk yang soft delete.
+        if (Produk::withTrashed()->where('kategori_id', $id)->exists()) {
             return back()->with([
-                'error' => 'Kategori gagal dihapus karena masih dipakai pada suatu menu.',
+                'error' => 'Kategori gagal dihapus karena masih dipakai pada suatu menu, termasuk menu yang sudah diarsipkan.',
                 'active_tab' => 'tab-kasir'
             ]);
         }
 
         $kategori->delete();
+        DashboardCache::lupakan();
+
         return back()->with([
             'sukses' => 'Kategori berhasil dihapus!',
             'active_tab' => 'tab-kasir'
@@ -272,7 +310,7 @@ class OwnerPortalController extends Controller
         }
 
         // Simpan seluruh item penjualan & kurangi stok
-        $kodeNotaDasar = 'NOTA-' . now()->format('ymdHis');
+        $kodeNotaDasar = $this->buatKodeNota();
         $urutan = 1;
         $jumlahJenis = count($rekapItems);
         $ringkasanTeks = [];
@@ -295,10 +333,29 @@ class OwnerPortalController extends Controller
             $urutan++;
         }
 
+        DashboardCache::lupakan();
+
         return back()->with([
             'sukses' => 'Penjualan (' . implode(', ', $ringkasanTeks) . ') berhasil dicatat!',
             'active_tab' => 'tab-kasir'
         ]);
+    }
+
+    /**
+     * Nomor nota mengikuti waktu transaksi. Karena kolom no_nota kini unik,
+     * transaksi pada detik yang sama mendapat akhiran nomor urut.
+     */
+    private function buatKodeNota(): string
+    {
+        $dasar = 'NOTA-' . now()->format('ymdHis');
+        $kode = $dasar;
+        $urutan = 1;
+
+        while (Penjualan::where('no_nota', 'like', $kode . '%')->exists()) {
+            $kode = $dasar . '-' . $urutan++;
+        }
+
+        return $kode;
     }
 
     // CETAK LAPORAN PDF
