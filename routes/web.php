@@ -18,7 +18,7 @@ Route::post('/lupa-password', [OwnerPortalController::class, 'kirimLinkReset'])-
 Route::get('/reset-password/{token}', [OwnerPortalController::class, 'formResetPassword'])->name('password.reset');
 Route::post('/reset-password', [OwnerPortalController::class, 'prosesResetPassword'])->name('password.update');
 
-// Tantangan Dua Faktor (dibuka setelah kata sandi benar, belum login penuh)
+// Tantangan Dua Faktor (dibuka setelah kata sandi benar, belum login penuh) Sudah Diuji
 Route::get('/dua-faktor', [TwoFactorController::class, 'formTantangan'])->name('dua-faktor.tantangan');
 Route::post('/dua-faktor', [TwoFactorController::class, 'verifikasiTantangan'])->name('dua-faktor.verifikasi');
 
